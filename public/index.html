@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merchant Pay</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ffffff">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f5f7fa; --card:#fff; --ink:#101828; --muted:#667085; --line:#e4e7ec; --blue:#1849d6; --ok:#067647; --bad:#b42318; color-scheme:light }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 Inter,system-ui,sans-serif }
+  main { max-width:27rem; margin:auto; padding:1.5rem 1rem 3rem }
+  h1 { font-size:1rem; margin:0 0 1.5rem }
+  h2 { font-size:1rem; margin:0 }
+  .muted, small { color:var(--muted) }
+  .total { font-size:2.4rem; font-weight:700; letter-spacing:-.02em }
+  progress { width:100%; height:6px; appearance:none; border:0; border-radius:6px; overflow:hidden; background:var(--line) }
+  progress::-webkit-progress-bar { background:var(--line) }
+  progress::-webkit-progress-value { background:var(--blue) }
+  progress::-moz-progress-bar { background:var(--blue) }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:.75rem }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1.25rem; margin-top:1.25rem }
+  label { display:block; font-weight:500; margin-bottom:1rem }
+  input { display:block; width:100%; margin-top:.35rem; padding:.8rem; font:inherit; font-size:1.1rem; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink) }
+  input:focus { outline:2px solid var(--blue); border-color:transparent }
+  button { font:500 .85rem Inter,system-ui,sans-serif; border:0; background:none; color:var(--blue); cursor:pointer; padding:.4rem 0 }
+  #send { width:100%; background:var(--blue); color:#fff; font-size:1rem; padding:.85rem; border-radius:8px }
+  #send:disabled { opacity:.5 }
+  #msg { text-align:center; margin:.75rem 0 0; min-height:1.5em }
+  .item { border-top:1px solid var(--line); padding:.8rem 0 0; margin-top:.8rem }
+  .SUCCESS { color:var(--ok) } .FAILED { color:var(--bad) } .PENDING { color:#b54708 }
+</style>
+</head>
+<body>
+<main>
+  <h1>Merchant Pay</h1>
+  <section>
+    <div class="muted">Collected today</div>
+    <div class="total" id="total">KES 0</div>
+    <progress id="bar" max="5000" value="0" aria-label="Daily goal"></progress>
+    <div class="row"><small id="stats"></small><button id="goal" type="button"></button></div>
+  </section>
+  <form id="f" class="card">
+    <label>Amount (KES)<input id="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label>
+    <label>M-Pesa number<input id="phone" type="tel" placeholder="0712 345 678" required></label>
+    <button id="send">Request payment</button>
+    <p id="msg" role="status"></p>
+  </form>
+  <section class="card">
+    <div class="row"><h2>Recent activity</h2><button id="export" type="button">Download CSV</button></div>
+    <div id="list"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let sales = load("sales", []), goal = load("goal", 5000);
+const money = (n) => "KES " + n.toLocaleString("en-KE");
+const say = (t) => { $("msg").textContent = t; };
+const labels = { SUCCESS: "Paid", FAILED: "Failed", PENDING: "Waiting" };
+
+function render() {
+  const today = sales.filter((s) => new Date(s.at).toDateString() === new Date().toDateString());
+  const paid = today.filter((s) => s.status === "SUCCESS");
+  const total = paid.reduce((n, s) => n + s.amount, 0);
+  $("total").textContent = money(total);
+  $("bar").max = goal;
+  $("bar").value = Math.min(total, goal);
+  $("goal").textContent = "Goal " + money(goal);
+  $("stats").textContent = paid.length + " paid, average " + money(paid.length ? Math.round(total / paid.length) : 0);
+  $("list").innerHTML = sales.slice(0, 20).map((s) => `
+    <div class="item">
+      <div class="row"><strong>${money(s.amount)}</strong><strong class="${s.status}">${labels[s.status]}</strong></div>
+      <div class="row"><small>${s.phone}, ${new Date(s.at).toLocaleString("en-KE", { dateStyle: "short", timeStyle: "short" })}</small>
+      <button type="button" data-ref="${s.reference}">${s.status === "SUCCESS" ? "Share receipt" : s.status === "FAILED" ? "Retry" : "Check"}</button></div>
+    </div>`).join("") || "<p>No sales yet. Your first prompt will show here.</p>";
+}
+
+async function api(url, body) {
+  const res = await fetch(url, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function check(sale) {
+  const { status } = await api("/api/status/" + sale.reference).catch(() => ({}));
+  if (status !== "SUCCESS" && status !== "FAILED") return false;
+  sale.status = status;
+  save("sales", sales);
+  render();
+  say(status === "SUCCESS" ? "✓ " + money(sale.amount) + " received" : "Payment failed or was cancelled.");
+  if (status === "SUCCESS") navigator.vibrate?.(200);
+  return true;
+}
+
+$("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const amount = Number($("amount").value), phone = $("phone").value.replace(/[\s+-]/g, "");
+  if (!Number.isInteger(amount) || amount < 1) return say("Enter an amount first.");
+  $("send").disabled = true;
+  say("Sending prompt…");
+  try {
+    const { reference } = await api("/api/pay", { phone, amount });
+    const sale = { reference, amount, phone, at: Date.now(), status: "PENDING" };
+    sales.unshift(sale);
+    save("sales", sales);
+    render();
+    $("f").reset();
+    say("Waiting for the client to enter their M-Pesa PIN…");
+    let done = false;
+    for (let i = 0; i < 30 && !done; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      done = await check(sale);
+    }
+    if (!done) say("Not confirmed yet. Tap Check on the sale before resending.");
+  } catch (err) {
+    say("Couldn’t send the prompt: " + err.message);
+  }
+  $("send").disabled = false;
+};
+
+$("list").onclick = async (e) => {
+  const sale = sales.find((s) => s.reference === e.target.dataset.ref);
+  if (!sale) return;
+  if (sale.status === "PENDING") { if (!(await check(sale))) say("Still waiting for confirmation."); }
+  else if (sale.status === "FAILED") { $("amount").value = sale.amount; $("phone").value = sale.phone; $("f").scrollIntoView(); }
+  else {
+    const text = `Payment received: ${money(sale.amount)}\nFrom: ${sale.phone}\nRef: ${sale.reference}\n${new Date(sale.at).toLocaleString("en-KE")}`;
+    if (navigator.share) navigator.share({ text }).catch(() => {});
+    else navigator.clipboard.writeText(text).then(() => say("Receipt copied."));
+  }
+};
+
+$("goal").onclick = () => {
+  const n = Number(prompt("Daily goal in KES", goal));
+  if (n > 0) { goal = n; save("goal", n); render(); }
+};
+$("export").onclick = () => {
+  const csv = ["date,reference,phone,amount,status", ...sales.map((s) => [new Date(s.at).toISOString(), s.reference, s.phone, s.amount, s.status].join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "sales.csv";
+  a.click();
+};
+render();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>

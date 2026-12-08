@@ -1,0 +1,3 @@
+{ "name": "Merchant Pay", "short_name": "Pay", "start_url": "/", "display": "standalone",
+  "background_color": "#0b5d3b", "theme_color": "#0b5d3b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

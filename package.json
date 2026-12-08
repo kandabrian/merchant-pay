@@ -1,0 +1,7 @@
+{
+  "name": "merchant-pay",
+  "type": "module",
+  "scripts": { "start": "node --env-file-if-exists=.env server.js" },
+  "engines": { "node": ">=22.9" },
+  "dependencies": { "express": "^4.21.2" }
+}
